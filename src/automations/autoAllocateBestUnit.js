@@ -169,8 +169,23 @@ export const autoAllocateBestUnit = {
     
     console.log("Inventory match formula", inventoryFormula);
     
-    const matchingUnits = await ctx.airtable.listRecords("Inventory Units", {
+    const foundUnits = await ctx.airtable.listRecords("Inventory Units", {
       filterByFormula: inventoryFormula,
+    });
+
+    // "Available" is a field anyone can set by hand. A pair still linked to
+    // an order that is not over yet is promised there, whatever it says:
+    // CS-008188 went back to Available while it sat on ORD-032872 and was
+    // handed out three more times (November 2026).
+    const matchingUnits = foundUnits.filter((unit) => {
+      const busy = openOrdersOf(unit);
+      if (busy.length) {
+        console.log(
+          `⚠️ ${getFirstValue(unit.fields["Item ID"]) || getRecordId(unit)} says Available but is still on ` +
+            `${busy.join(", ")}; skipped.`
+        );
+      }
+      return !busy.length;
     });
 
     const returnServiceMatches = matchingUnits.filter(
@@ -785,6 +800,22 @@ function buildInventoryMatchFormula(orderSKU, orderSoftSKU, orderSize) {
     {Size} = "${escapeFormulaString(orderSize)}",
     {Availability Status} = "Available"
   )`;
+}
+
+/*
+ * The orders a unit is still promised to. An order that ended without it -
+ * Cancelled, Returned, or fulfilled by the store itself - lets it go; any
+ * other status holds it, Fulfilled included (that pair is gone).
+ */
+const RELEASED_ORDER_STATUSES = new Set(["Cancelled", "Returned", "Store Fulfilled"]);
+
+export function openOrdersOf(unit) {
+  const statuses = unit?.fields?.["Fulfillment Status (UOL)"] || [];
+  const orderIds = unit?.fields?.["Order ID (UOL)"] || [];
+  return statuses
+    .map((status, i) => ({ status: getSelectName(status) || String(status || ""), order: orderIds[i] || "an order" }))
+    .filter(({ status }) => status && !RELEASED_ORDER_STATUSES.has(status))
+    .map(({ status, order }) => `${order} (${status})`);
 }
 
 /*

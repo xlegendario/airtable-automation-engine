@@ -11,7 +11,7 @@ globalThis.fetch = async (url, init) => {
   return { ok: true, status: 200, text: async () => "" };
 };
 
-const { autoAllocateBestUnit, getDumpAsk } = await import(
+const { autoAllocateBestUnit, getDumpAsk, openOrdersOf } = await import(
   "../src/automations/autoAllocateBestUnit.js"
 );
 
@@ -210,4 +210,42 @@ test("a store that is not on Auto Offer Accept is offered our pair, not handed i
     const allocated = updates.find((u) => u.table === "Unfulfilled Orders Log");
     assert.equal(allocated?.fields["Fulfillment Status"], "Allocated", JSON.stringify(extra));
   }
+});
+
+test("a pair still linked to an open order is not handed out again", async () => {
+  const busyUnit = {
+    id: "recBUSY",
+    fields: {
+      "Item ID": "CS-1",
+      Type: "Consignment",
+      "Own Stock?": true,
+      "VAT Type": "Margin",
+      "Purchase Price": 90,
+      "Ideal Selling Price": 120,
+      "Minimum Selling Price": 110,
+      "Order ID (UOL)": ["ORD-1", "ORD-2"],
+      "Fulfillment Status (UOL)": ["Returned", "Allocated"],
+    },
+  };
+  const updates = [];
+  const ctx = {
+    airtable: {
+      listRecords: async (table) => (table === "Inventory Units" ? [busyUnit] : []),
+      updateRecord: async (table, id, fields) => {
+        updates.push({ table, id, fields });
+      },
+    },
+  };
+  await autoAllocateBestUnit.run({
+    id: "recORDER2",
+    fields: {
+      SKU: "A01FW702-BLK", Size: "44", Client: ["recCLIENT"],
+      "Target Buying Price": 140, "Maximum Buying Price": 150,
+      "Order Source": "Shopify", "Auto Offer Accept?": ["Yes"],
+    },
+  }, ctx);
+  assert.ok(!updates.some((u) => u.fields["Fulfillment Status"] === "Allocated"), "not allocated twice");
+  assert.ok(!updates.some((u) => u.table === "Inventory Units"), "unit untouched");
+
+  assert.deepEqual(openOrdersOf({ fields: { "Order ID (UOL)": ["A", "B"], "Fulfillment Status (UOL)": ["Cancelled", "Store Fulfilled"] } }), []);
 });
