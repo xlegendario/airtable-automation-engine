@@ -6,6 +6,7 @@ import {
   hasLinkedRecord,
   parseVatFraction,
 } from "../lib/helpers.js";
+import { isMarketplaceConsignment } from "../lib/storeInvoicing.js";
 
 const RETURN_SERVICE_WEBHOOK_URL = "https://hook.eu2.make.com/nnrdb2gn605shmf7yvc56sl0wnr1np2d";
 const CONSIGNMENT_WEBHOOK_URL = "https://hook.eu2.make.com/3eu7vi2nfgngstc98sclpul3r1gskiyy";
@@ -121,6 +122,25 @@ export const autoAllocateBestUnit = {
     const autoOfferAccept = getFirstValue(f["Auto Offer Accept?"]);
     const isAutoOfferAccept = autoOfferAccept === "Yes";
 
+    /*
+     * Who may simply be handed one of our pairs.
+     *
+     * A store on Auto Offer Accept takes the best price without being
+     * asked, and a marketplace order ("... Consignment") came in from a
+     * listing of that very stock. Every other store decides for itself
+     * which offer it takes: allocating our pair there put it on Allocated
+     * at a price the store never saw or agreed to. SOSU KICKS and
+     * Mentastore got nine Miharas that way in November 2026 that they did
+     * not want from us, and the pairs sat Reserved instead of being sold.
+     *
+     * Such a store gets an offer instead. Our own pairs are listed as
+     * SE-00001 own_stock rows in consignment_inventory, so the fallback
+     * below finds them like any consignor's stock and makes a Seller Offer
+     * the store can take or leave; taking it links the existing unit.
+     */
+    const mayAllocateDirectly =
+      isAutoOfferAccept || isMarketplaceConsignment(getSelectName(f["Order Source"]));
+
     const clientVatRateFraction = parseVatFraction(getFirstValue(f["Client VAT Rate"]));
     const clientVatRatePercent =
       clientVatRateFraction == null ? null : clientVatRateFraction * 100;
@@ -192,9 +212,18 @@ export const autoAllocateBestUnit = {
       return;
     }
 
-    const standardMatchingUnits = matchingUnits.filter(
-      (unit) => getSelectName(unit.fields["Type"]) !== "Return Service"
-    );
+    // Not allowed to hand this store a pair: nothing is picked, and the
+    // fallback offers our stock the way it offers anyone's.
+    const standardMatchingUnits = mayAllocateDirectly
+      ? matchingUnits.filter((unit) => getSelectName(unit.fields["Type"]) !== "Return Service")
+      : [];
+
+    if (!mayAllocateDirectly && matchingUnits.length) {
+      console.log(
+        `ℹ️ ${orderIdField || orderRecordId}: ${storeName || "this store"} is not on Auto Offer Accept, ` +
+          `so ${matchingUnits.length} matching unit(s) are offered, not allocated.`
+      );
+    }
 
     let bestUnit = null;
     let bestFinalPrice = null;

@@ -66,6 +66,7 @@ test("dump unit is allocated to an order priced from the sale ask", async () => 
       Client: ["recCLIENT"],
       "Target Buying Price": 120,
       "Maximum Buying Price": 130,
+      "Auto Offer Accept?": ["Yes"],
     },
   };
 
@@ -156,4 +157,57 @@ test("our own consignment pair is allocated without being bought again", async (
     fetchCalls.map((call) => call.url),
     ["https://portal.test/api/consignment/request-label"]
   );
+});
+
+test("a store that is not on Auto Offer Accept is offered our pair, not handed it", async () => {
+  fetchCalls.length = 0;
+
+  const ownUnit = {
+    id: "recOWN",
+    fields: {
+      Type: "Consignment",
+      "Own Stock?": true,
+      "VAT Type": "Margin",
+      "Purchase Price": 90,
+      "Ideal Selling Price": 120,
+      "Minimum Selling Price": 110,
+    },
+  };
+
+  const updates = [];
+  const ctx = {
+    airtable: {
+      listRecords: async (table) => (table === "Inventory Units" ? [ownUnit] : []),
+      updateRecord: async (table, id, fields) => {
+        updates.push({ table, id, fields });
+      },
+    },
+  };
+
+  const order = (extra) => ({
+    id: "recORDER",
+    fields: {
+      SKU: "A01FW702-BLK",
+      Size: "43",
+      Client: ["recCLIENT"],
+      "Target Buying Price": 140,
+      "Maximum Buying Price": 150,
+      "Order Source": "Shopify",
+      ...extra,
+    },
+  });
+
+  await autoAllocateBestUnit.run(order({ "Auto Offer Accept?": ["No"] }), ctx);
+
+  assert.ok(!updates.some((u) => u.fields["Fulfillment Status"] === "Allocated"), "not allocated");
+  assert.ok(!updates.some((u) => u.table === "Inventory Units"), "the unit is not reserved");
+  assert.ok(updates.some((u) => u.fields["Fulfillment Status"] === "Outsource"), "goes the offer road");
+
+  // A store on Auto Offer Accept, and a marketplace order, are still allocated.
+  for (const extra of [{ "Auto Offer Accept?": ["Yes"] }, { "Order Source": "Woovin Consignment" }]) {
+    updates.length = 0;
+    await autoAllocateBestUnit.run(order(extra), ctx);
+    const allocated = updates.find((u) => u.table === "Unfulfilled Orders Log");
+    assert.equal(allocated?.fields["Fulfillment Status"], "Allocated", JSON.stringify(extra));
+  }
 });
