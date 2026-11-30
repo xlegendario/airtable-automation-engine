@@ -406,6 +406,51 @@ export const autoAllocateBestUnit = {
       return;
     }
 
+    /*
+     * Our own pair that the price above left on the shelf.
+     *
+     * An Own Stock unit whose Minimum Selling Price sits above the store's
+     * Maximum Buying Price is not linked - that could sell at a loss - but it
+     * is not forgotten either: KC gets an offer in its offer channel with the
+     * store's price, our floor, cost and profit, and decides. The order goes
+     * on to consignors below in the meantime; KC's Accept refuses once the
+     * order has a unit (ORD-036161, CS-008814).
+     */
+    if (mayAllocateDirectly && maxPrice != null) {
+      const ownBelowFloor = standardMatchingUnits
+        .filter((unit) => unit.fields["Own Stock?"] === true && unit.fields["Hold Back?"] !== true)
+        .map((unit) => {
+          const vat = getSelectName(unit.fields["VAT Type"]) || "";
+          const factor = /vat\s*0|0%\s*vat|vat0|vat\s*21|21%\s*vat|vat21/i.test(vat) ? 1.21 : 1;
+          const cost = getNumber(unit.fields["Purchase Price"]);
+          return { unit, profit: maxPrice / factor - (cost ?? 0) };
+        })
+        .sort((a, b) => b.profit - a.profit)[0];
+
+      if (ownBelowFloor) {
+        const unitId = getRecordId(ownBelowFloor.unit);
+
+        await fetch(
+          `${KICKZ_CAVIAR_PORTAL_BASE_URL.replace(/\/$/, "")}/api/internal/own-stock-store-offer`,
+          {
+            method: "POST",
+            headers: kcPortalHeaders(),
+            body: JSON.stringify({ order_record_id: orderRecordId, unit_record_id: unitId }),
+          }
+        )
+          .then(async (res) => {
+            if (!res.ok) throw new Error(`${res.status} ${await res.text().catch(() => "")}`);
+            console.log(
+              `ℹ️ ${orderIdField || orderRecordId}: own pair ` +
+                `${getFirstValue(ownBelowFloor.unit.fields["Item ID"])} is below its floor; offered to KC.`
+            );
+          })
+          .catch((err) =>
+            console.error(`${orderIdField || orderRecordId}: own stock offer to KC failed:`, err.message)
+          );
+      }
+    }
+
     await handleOutsourceFallback({
       order,
       ctx,
