@@ -153,6 +153,7 @@ export const calculateLinkedUnitPrice = {
       storeName === "SHADE STUDIOS" ||
       storeName === "NORDIC SNEAKERS" ||
       storeName === "OBLIO SRLS" ||
+      storeName === "SNEAKER LANE SL" ||
       storeName === "BOL" ||
       storeName === "APLUG.PL";
 

@@ -24,7 +24,8 @@ export const unfulfilledOrderCreated = {
       storeName === "Hypeneedz" ||
       storeName === "Shade Studios" ||
       storeName === "Nordic Sneakers" ||
-      storeName === "OBLIO SRLS";
+      storeName === "OBLIO SRLS" ||
+      storeName === "Sneaker Lane SL";
 
     const finalSku =
       getFirstValue(fields["SKU"]) ||
