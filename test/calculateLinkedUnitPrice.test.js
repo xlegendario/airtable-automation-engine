@@ -70,3 +70,28 @@ test("a unit without VAT Type falls back on Offer VAT Type", async () => {
 
   assert.equal(unitPrice(ctx), 180.99);
 });
+
+test("a pair we bought keeps at least 10 incl. VAT, up to the store's maximum", async () => {
+  const { withMinimumMargin } = await import("../src/automations/calculateLinkedUnitPrice.js");
+  const own = { boughtByUs: true, vatType: "VAT0" };
+
+  // ORD-038206: 81.25 left 7.02
+  assert.equal(withMinimumMargin(81.25, { ...own, cost: 74.23, maxPrice: 95 }).toFixed(2), "82.49");
+  // ORD-038688: already at the maximum
+  assert.equal(withMinimumMargin(100, { ...own, cost: 92.35, maxPrice: 100 }), 100);
+  assert.equal(withMinimumMargin(90, { ...own, cost: 70, maxPrice: 95 }), 90);
+  assert.equal(withMinimumMargin(81.25, { cost: 74.23, maxPrice: 95, vatType: "VAT0", boughtByUs: false }), 81.25);
+});
+
+test("the older the order, the more of the room up to the maximum", async () => {
+  const { withExtraMargin } = await import("../src/automations/calculateLinkedUnitPrice.js");
+  const now = Date.parse("2026-12-19T12:00:00Z");
+  const price = (orderDate, extra = {}) =>
+    withExtraMargin(165, { maxPrice: 177.5, orderDate, boughtByUs: true, now, ...extra });
+
+  assert.equal(price("2026-12-19T00:00:00Z"), 168.125);
+  assert.equal(price("2026-12-17T12:00:00Z"), 171.25);
+  assert.equal(price("2026-12-15T12:00:00Z"), 174.375);
+  assert.equal(price("2026-12-15T12:00:00Z", { boughtByUs: false }), 165);
+  assert.equal(withExtraMargin(180, { maxPrice: 177.5, orderDate: "2026-12-15", boughtByUs: true, now }), 180);
+});

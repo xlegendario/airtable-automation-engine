@@ -8,6 +8,58 @@ import {
 
 const EPS = 0.01;
 
+// What we keep at least on a pair we bought ourselves on StockX or GOAT: 10
+// including VAT, so 8.26 net on a pair sold with VAT.
+const OWN_PURCHASE_MIN_MARGIN = 10;
+const OWN_PURCHASE_MIN_MARGIN_NET = 8.26;
+
+/*
+ * The price halfway between ours and the store's can leave less than that
+ * while the store's maximum has room for it (ORD-038206: 7.02 kept, 13.75
+ * under the maximum). It goes up to the minimum margin, never over the maximum.
+ */
+export function withMinimumMargin(candidate, { cost, maxPrice, vatType, boughtByUs }) {
+  if (candidate == null || !boughtByUs) return candidate;
+
+  const net = ["VAT0", "VAT21"].includes(normVatType(vatType));
+  const unitCost = normVatType(vatType) === "VAT21" ? cost / 1.21 : cost;
+  const floor = unitCost + (net ? OWN_PURCHASE_MIN_MARGIN_NET : OWN_PURCHASE_MIN_MARGIN);
+
+  return Math.max(candidate, Math.min(floor, maxPrice));
+}
+
+/*
+ * Part of the room up to the store's maximum goes to us, and more of it the
+ * older the order is: a pair that could not be found for days will not turn
+ * up elsewhere for less either. Set here, before the order is Allocated,
+ * because the invoice follows right after and is not changed later.
+ */
+export function extraMarginShare(orderDate, now = Date.now()) {
+  const placed = Date.parse(orderDate || "");
+  if (!Number.isFinite(placed)) return 0.25;
+
+  const days = (now - placed) / (24 * 60 * 60 * 1000);
+  if (days < 1) return 0.25;
+  if (days < 3) return 0.5;
+  return 0.75;
+}
+
+export function withExtraMargin(candidate, { maxPrice, orderDate, boughtByUs, now }) {
+  if (candidate == null || !boughtByUs || candidate >= maxPrice) return candidate;
+  return candidate + (maxPrice - candidate) * extraMarginShare(orderDate, now);
+}
+
+// Bought on our main account for this order, and that pair is the one linked:
+// after a cancelled purchase a consignor's pair can take its place.
+function boughtOnMainAccount(order, unit) {
+  const ours = getFirstValue(order["Lojiq StockX Margin?"]);
+  return (
+    (ours === true || String(ours) === "true" || String(ours) === "1") &&
+    getSelectName(unit["Source"]) === "Outsourced" &&
+    !!(order["StockX Order Number"] || order["GOAT Order Number"])
+  );
+}
+
 export const calculateLinkedUnitPrice = {
   name: "calculateLinkedUnitPrice",
   tableName: "Unfulfilled Orders Log",
@@ -385,6 +437,21 @@ export const calculateLinkedUnitPrice = {
         }
       }
     
+      const boughtByUs = boughtOnMainAccount(freshFields, uf);
+
+      candidate = withExtraMargin(candidate, {
+        maxPrice,
+        orderDate: freshFields["Order Date"] || freshOrder.createdTime,
+        boughtByUs,
+      });
+
+      candidate = withMinimumMargin(candidate, {
+        cost,
+        maxPrice,
+        vatType: getSelectName(uf["VAT Type"]),
+        boughtByUs,
+      });
+
       if (
         candidate != null &&
         candidate <= maxPrice + EPS &&
