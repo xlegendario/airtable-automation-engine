@@ -21,11 +21,30 @@ const OWN_PURCHASE_MIN_MARGIN_NET = 8.26;
 export function withMinimumMargin(candidate, { cost, maxPrice, vatType, boughtByUs }) {
   if (candidate == null || !boughtByUs) return candidate;
 
+  return Math.max(candidate, Math.min(ownPurchaseFloor(cost, vatType), maxPrice));
+}
+
+function ownPurchaseFloor(cost, vatType) {
   const net = ["VAT0", "VAT21"].includes(normVatType(vatType));
   const unitCost = normVatType(vatType) === "VAT21" ? cost / 1.21 : cost;
-  const floor = unitCost + (net ? OWN_PURCHASE_MIN_MARGIN_NET : OWN_PURCHASE_MIN_MARGIN);
+  return unitCost + (net ? OWN_PURCHASE_MIN_MARGIN_NET : OWN_PURCHASE_MIN_MARGIN);
+}
 
-  return Math.max(candidate, Math.min(floor, maxPrice));
+/*
+ * The least a pair may be sold for. Offers on GOAT go up to 10 under the
+ * store's maximum, while the unit's own minimum asks 10% plus 5. An accepted
+ * offer then had no valid price and stayed on "GOAT Processing" (ORD-040074).
+ * When the unit's minimum does not fit under the maximum, our minimum margin
+ * is enough for a pair we bought ourselves. GOAT's exchange rate can leave a
+ * few cents less: then it is sold at the maximum. A pair that cost more than
+ * the maximum still stops here, for somebody to look at.
+ */
+export function lowestPrice(min, { cost, maxPrice, vatType, boughtByUs }) {
+  if (!boughtByUs || min <= maxPrice) return min;
+
+  const unitCost = normVatType(vatType) === "VAT21" ? cost / 1.21 : cost;
+  if (unitCost >= maxPrice) return min;
+  return Math.min(min, ownPurchaseFloor(cost, vatType), maxPrice);
 }
 
 /*
@@ -374,12 +393,12 @@ export const calculateLinkedUnitPrice = {
       const uf = freshUnit.fields;
     
       const ideal = getNumber(uf["Ideal Selling Price"]);
-      const min = getNumber(uf["Minimum Selling Price"]);
+      const unitMin = getNumber(uf["Minimum Selling Price"]);
       const cost = getNumber(uf["Purchase Price"]);
     
       if (
         ideal == null ||
-        min == null ||
+        unitMin == null ||
         cost == null ||
         targetPrice == null ||
         maxPrice == null
@@ -407,6 +426,14 @@ export const calculateLinkedUnitPrice = {
         return;
       }
     
+      const boughtByUs = boughtOnMainAccount(freshFields, uf);
+      const min = lowestPrice(unitMin, {
+        cost,
+        maxPrice,
+        vatType: getSelectName(uf["VAT Type"]),
+        boughtByUs,
+      });
+
       let candidate = null;
     
       if (targetPrice >= ideal) {
@@ -437,8 +464,6 @@ export const calculateLinkedUnitPrice = {
         }
       }
     
-      const boughtByUs = boughtOnMainAccount(freshFields, uf);
-
       candidate = withExtraMargin(candidate, {
         maxPrice,
         orderDate: freshFields["Order Date"] || freshOrder.createdTime,

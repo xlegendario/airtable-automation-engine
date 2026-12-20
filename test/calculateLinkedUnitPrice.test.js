@@ -95,3 +95,58 @@ test("the older the order, the more of the room up to the maximum", async () => 
   assert.equal(price("2026-12-15T12:00:00Z", { boughtByUs: false }), 165);
   assert.equal(withExtraMargin(180, { maxPrice: 177.5, orderDate: "2026-12-15", boughtByUs: true, now }), 180);
 });
+
+// Order ORD-040074 and its pair: an offer on GOAT, accepted near the maximum.
+async function priceOf({ order = {}, unit = {} }) {
+  const orderFields = {
+    "Linked Inventory Unit": ["recUNIT"],
+    "Fulfillment Status": "GOAT Processing",
+    "Store Name": ["ALC SELECT STORE SL"],
+    "Target Buying Price": 137.5,
+    "Maximum Buying Price": 147.5,
+    "Lojiq StockX Margin?": [true],
+    "GOAT Order Number": "875454171",
+    "Order Date": new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString(),
+    ...order
+  };
+  const unitFields = {
+    Source: "Outsourced",
+    "VAT Type": "Margin",
+    "Purchase Price": 133.15,
+    "Minimum Selling Price": 152.5,
+    "Ideal Selling Price": 160,
+    ...unit
+  };
+  const writes = [];
+  await calculateLinkedUnitPrice.run(
+    { id: "recORDER", fields: orderFields },
+    {
+      airtable: {
+        async getRecord(table, id) {
+          return { id, fields: table === "Inventory Units" ? unitFields : orderFields };
+        },
+        async updateRecord(table, id, fields) {
+          writes.push({ table, fields });
+        }
+      }
+    }
+  );
+  const order1 = writes.find((w) => w.table === "Unfulfilled Orders Log").fields;
+  return { status: order1["Fulfillment Status"], price: order1["Final Buying Price"] };
+}
+
+test("a pair we bought close to the store's maximum is priced, not left hanging", async () => {
+  assert.deepEqual(await priceOf({}), { status: "Allocated", price: 146.41 });
+  // The exchange rate left less than 10: sold at the maximum.
+  assert.deepEqual(await priceOf({ unit: { "Purchase Price": 138.1 } }), { status: "Allocated", price: 147.5 });
+});
+
+test("it still stops when the pair cost more than the maximum, or is not ours", async () => {
+  assert.equal((await priceOf({ unit: { "Purchase Price": 149 } })).status, undefined);
+  assert.equal((await priceOf({ order: { "Lojiq StockX Margin?": [false] } })).status, undefined);
+});
+
+test("a minimum that fits gives the same price as before", async () => {
+  const fits = { "Purchase Price": 108.76, "Minimum Selling Price": 125, "Ideal Selling Price": 135 };
+  assert.deepEqual(await priceOf({ unit: fits }), { status: "Allocated", price: 142.5 });
+});
