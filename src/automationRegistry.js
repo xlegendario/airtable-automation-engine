@@ -25,6 +25,7 @@ import { memberWtbSendShippingLabelToDiscord } from "./automations/memberWtbSend
 import { memberWtbSnapshotAllocated } from "./automations/memberWtbSnapshotAllocated.js";
 import { computeAndPushLowestOffer } from "./automations/computeAndPushLowestOffer.js";
 import { storeOrderFulfillmentInvoice } from "./automations/storeOrderFulfillmentInvoice.js";
+import { memberWtbInvoice } from "./automations/memberWtbInvoice.js";
 
 export const automations = [
   unfulfilledOrderCreated,
@@ -52,4 +53,5 @@ export const automations = [
   memberWtbSnapshotAllocated,
   computeAndPushLowestOffer,
   storeOrderFulfillmentInvoice,
+  memberWtbInvoice,
 ];

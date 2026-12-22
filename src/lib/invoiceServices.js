@@ -106,6 +106,28 @@ export const rompslompApi = {
   }
 };
 
+/* ---------------- VIES ---------------- */
+
+/*
+ * Whether the EU knows a VAT number, before an invoice is made reverse charge
+ * on it. true / false when VIES answers; an error when it cannot (a member
+ * state's register is down often enough), so the invoice waits for a retry
+ * instead of guessing.
+ */
+export async function viesCheck(countryCode, number) {
+  const data = await call(
+    `https://ec.europa.eu/taxation_customs/vies/rest-api/ms/${encodeURIComponent(countryCode)}/vat/${encodeURIComponent(number)}`,
+    { headers: { Accept: "application/json" } },
+    "VIES check"
+  );
+
+  if (typeof data?.isValid === "boolean" && ["VALID", "INVALID"].includes(String(data?.userError || (data.isValid ? "VALID" : "INVALID")))) {
+    return data.isValid;
+  }
+
+  throw new Error(`VIES could not check ${countryCode}${number}: ${data?.userError || "no answer"}`);
+}
+
 /* ---------------- SendGrid ---------------- */
 
 export async function sendMail(message) {
